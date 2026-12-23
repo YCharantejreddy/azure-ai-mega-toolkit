@@ -47,10 +47,11 @@ From the repository root in a POSIX shell, create an isolated Python environment
 python -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
+export FLASK_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
 python -m flask --app app routes
 ~~~
 
-Set FLASK_SECRET_KEY to a private random value. Configure your own resources through environment variables. Keep credentials and uploaded files out of Git. Azure requests can incur charges.
+Startup requires FLASK_SECRET_KEY. For deployment, use a stable random value shared by all workers. The command above generates a temporary one for local development. Configure your own resources through environment variables. Keep credentials and uploaded files out of Git. Azure requests can incur charges.
 
 | Feature | Configuration variables |
 | --- | --- |
@@ -62,3 +63,8 @@ Set FLASK_SECRET_KEY to a private random value. Configure your own resources thr
 Review DATABASE_URL, UPLOAD_FOLDER_NAME and NLTK_DATA for your local environment. Account features require a configured database and initialized tables.
 
 For local development, run `python app.py` to initialise tables and directories. Keep the development server on a trusted network. Alternatively, after initialisation run `python -m flask --app app run` and open the printed local address. Check the home page first, then try the toolkit with synthetic text. Verify that an extractive summary contains sentences from the input. If a feature fails, check that its endpoint, region and key belong to the same resource.
+
+
+## Delivery
+
+GitHub Actions checks Python 3.11 compilation, offline tests, dependency installation and Flask route registration. The two App Service workflows run only on manual dispatch from main. Verify the target subscription, workload identity, app settings and database before choosing one. A passing build does not prove Azure access.

@@ -21,20 +21,6 @@ except ImportError:
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(name)s - %(module)s - %(funcName)s - L%(lineno)d - %(message)s')
 logger = logging.getLogger(__name__) # Use this logger for app-specific messages
 
-# Print raw environment variables immediately after attempting to load .env using the logger
-logger.info("--- RAW ENVIRONMENT VARIABLE VALUES (immediately after dotenv attempt) ---")
-logger.info(f"RAW FLASK_SECRET_KEY: '{os.environ.get('FLASK_SECRET_KEY')}'")
-logger.info(f"RAW TRANSLATOR_ENDPOINT: '{os.environ.get('TRANSLATOR_ENDPOINT')}'")
-logger.info(f"RAW TRANSLATOR_SUBSCRIPTION_KEY: '{os.environ.get('TRANSLATOR_SUBSCRIPTION_KEY')}'")
-logger.info(f"RAW TRANSLATOR_REGION: '{os.environ.get('TRANSLATOR_REGION')}'")
-logger.info(f"RAW LANGUAGE_ENDPOINT: '{os.environ.get('LANGUAGE_ENDPOINT')}'")
-logger.info(f"RAW LANGUAGE_SUBSCRIPTION_KEY: '{os.environ.get('LANGUAGE_SUBSCRIPTION_KEY')}'")
-logger.info(f"RAW SPEECH_ENDPOINT (not typically used directly by SDK, region is key): '{os.environ.get('SPEECH_ENDPOINT')}'")
-logger.info(f"RAW SPEECH_SUBSCRIPTION_KEY: '{os.environ.get('SPEECH_SUBSCRIPTION_KEY')}'")
-logger.info(f"RAW SPEECH_REGION: '{os.environ.get('SPEECH_REGION')}'")
-logger.info(f"RAW VISION_ENDPOINT: '{os.environ.get('VISION_ENDPOINT')}'")
-logger.info(f"RAW VISION_SUBSCRIPTION_KEY: '{os.environ.get('VISION_SUBSCRIPTION_KEY')}'")
-logger.info("--- END RAW ENVIRONMENT VALUES ---")
 
 
 import requests
@@ -84,9 +70,9 @@ app_logger = app.logger
 app_logger.info("Flask app object created.")
 
 # --- Configuration ---
-app.config['SECRET_KEY'] = os.environ.get('FLASK_SECRET_KEY', 'default-dev-secret-key-SHOULD-BE-SET-IN-ENV')
-if app.config['SECRET_KEY'] == 'default-dev-secret-key-SHOULD-BE-SET-IN-ENV':
-    app_logger.warning("CRITICAL: FLASK_SECRET_KEY is using the default development value. SET THIS IN YOUR .env FILE or App Service Configuration!")
+app.config['SECRET_KEY'] = os.environ.get('FLASK_SECRET_KEY')
+if not app.config['SECRET_KEY']:
+    raise RuntimeError("Set FLASK_SECRET_KEY before starting CogniAzure.")
 
 app.config['UPLOAD_FOLDER'] = os.path.join(app.root_path, os.environ.get('UPLOAD_FOLDER_NAME', 'uploads'))
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
@@ -162,7 +148,6 @@ else:
 speech_config = None
 if all([SPEECH_KEY, SPEECH_REGION]):
     try:
-        app_logger.info(f"Initializing Speech client with Region: '{SPEECH_REGION}' and Key ending: '...{SPEECH_KEY[-4:] if SPEECH_KEY and len(SPEECH_KEY) >=4 else 'N/A'}'")
         speech_config = speechsdk.SpeechConfig(subscription=SPEECH_KEY, region=SPEECH_REGION)
         speech_config.speech_recognition_language="en-US"
         app_logger.info("Speech config initialized successfully.")
@@ -625,7 +610,6 @@ def transcribe_audio_azure(audio_bytesio_object, input_filename="temp_audio.wav"
         app_logger.error("transcribe_audio_azure called but speech_config is not initialized.")
         return {"error": "Speech service not available or not configured."}, ""
     
-    app_logger.info(f"Speech Service Key being used (last 4 chars): ...{SPEECH_KEY[-4:] if SPEECH_KEY and len(SPEECH_KEY) >=4 else 'N/A'}")
     app_logger.info(f"Speech Service Region being used: {SPEECH_REGION}")
 
     upload_folder = app.config['UPLOAD_FOLDER']
