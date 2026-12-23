@@ -2,6 +2,7 @@
 import os
 import sys # For flushing print statements
 import logging
+from summary_contract import read_summary, sentence_count
 import urllib.error
 import traceback # Added for detailed exception logging
 from urllib.parse import urlparse, parse_qs # For robust URL parsing
@@ -596,25 +597,7 @@ def summarize_text_azure(text_to_summarize, kind="extractive", max_sentence_coun
             documents=[text_to_summarize],
             actions=actions_to_perform,
         )
-        result_pages = poller.result() 
-        summary_text = ""
-
-        for page in result_pages: 
-            for doc_result in page: 
-                if hasattr(doc_result, 'error') and doc_result.error: 
-                    err = doc_result.error
-                    app_logger.error(f"Summarization action error for a document: Code: {err.code}, Message: {err.message}")
-                    return {"error": f"Summarization action failed for the document: {err.message} (Code: {err.code})"}
-                
-                if kind == "extractive" and doc_result.kind == "ExtractiveSummarization":
-                    summary_text = " ".join([sentence.text for sentence in doc_result.sentences])
-                    break 
-                elif kind == "abstractive" and doc_result.kind == "AbstractiveSummarization":
-                    summary_text = " ".join([summary.text for summary in doc_result.summaries]) 
-                    break 
-            if summary_text: break 
-        
-        return {"summary": summary_text if summary_text else "No summary could be generated or action result was unexpected."}
+        return read_summary(poller.result(), kind)
 
     except ClientAuthenticationError as cae:
         app_logger.error(f"Azure Language (summarization) authentication error: {cae}\n{traceback.format_exc()}")
@@ -941,6 +924,11 @@ def process_text_content():
     data = request.form
     input_type = data.get('inputType')
     action = data.get('actionType')
+    if action in ("summarize_extractive", "summarize_abstractive"):
+        try:
+            count = sentence_count(data.get("sentenceCount"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
     text_content = ""
     original_filename_or_title = input_type # Default
     db_input_type_name = input_type # For saving to DB, more specific
@@ -1033,10 +1021,10 @@ def process_text_content():
         result = analyze_text_sentiment_azure(text_content)
     elif action == 'summarize_abstractive':
         if not text_content: return jsonify({"error": "No text provided for abstractive summarization."}), 400
-        result = summarize_text_azure(text_content, kind="abstractive", max_sentence_count=int(data.get('sentenceCount', 3)))
+        result = summarize_text_azure(text_content, kind="abstractive", max_sentence_count=count)
     elif action == 'summarize_extractive':
         if not text_content: return jsonify({"error": "No text provided for extractive summarization."}), 400
-        result = summarize_text_azure(text_content, kind="extractive", max_sentence_count=int(data.get('sentenceCount', 3)))
+        result = summarize_text_azure(text_content, kind="extractive", max_sentence_count=count)
     elif action == 'transcribe_audio':
         if input_type == 'audio_file':
             if 'audioFile' not in request.files:
