@@ -2,6 +2,7 @@
 import os
 import sys # For flushing print statements
 import logging
+from summary_contract import read_summary, sentence_count
 import urllib.error
 import traceback # Added for detailed exception logging
 from urllib.parse import urlparse, parse_qs # For robust URL parsing
@@ -20,20 +21,6 @@ except ImportError:
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(name)s - %(module)s - %(funcName)s - L%(lineno)d - %(message)s')
 logger = logging.getLogger(__name__) # Use this logger for app-specific messages
 
-# Print raw environment variables immediately after attempting to load .env using the logger
-logger.info("--- RAW ENVIRONMENT VARIABLE VALUES (immediately after dotenv attempt) ---")
-logger.info(f"RAW FLASK_SECRET_KEY: '{os.environ.get('FLASK_SECRET_KEY')}'")
-logger.info(f"RAW TRANSLATOR_ENDPOINT: '{os.environ.get('TRANSLATOR_ENDPOINT')}'")
-logger.info(f"RAW TRANSLATOR_SUBSCRIPTION_KEY: '{os.environ.get('TRANSLATOR_SUBSCRIPTION_KEY')}'")
-logger.info(f"RAW TRANSLATOR_REGION: '{os.environ.get('TRANSLATOR_REGION')}'")
-logger.info(f"RAW LANGUAGE_ENDPOINT: '{os.environ.get('LANGUAGE_ENDPOINT')}'")
-logger.info(f"RAW LANGUAGE_SUBSCRIPTION_KEY: '{os.environ.get('LANGUAGE_SUBSCRIPTION_KEY')}'")
-logger.info(f"RAW SPEECH_ENDPOINT (not typically used directly by SDK, region is key): '{os.environ.get('SPEECH_ENDPOINT')}'")
-logger.info(f"RAW SPEECH_SUBSCRIPTION_KEY: '{os.environ.get('SPEECH_SUBSCRIPTION_KEY')}'")
-logger.info(f"RAW SPEECH_REGION: '{os.environ.get('SPEECH_REGION')}'")
-logger.info(f"RAW VISION_ENDPOINT: '{os.environ.get('VISION_ENDPOINT')}'")
-logger.info(f"RAW VISION_SUBSCRIPTION_KEY: '{os.environ.get('VISION_SUBSCRIPTION_KEY')}'")
-logger.info("--- END RAW ENVIRONMENT VALUES ---")
 
 
 import requests
@@ -83,9 +70,9 @@ app_logger = app.logger
 app_logger.info("Flask app object created.")
 
 # --- Configuration ---
-app.config['SECRET_KEY'] = os.environ.get('FLASK_SECRET_KEY', 'default-dev-secret-key-SHOULD-BE-SET-IN-ENV')
-if app.config['SECRET_KEY'] == 'default-dev-secret-key-SHOULD-BE-SET-IN-ENV':
-    app_logger.warning("CRITICAL: FLASK_SECRET_KEY is using the default development value. SET THIS IN YOUR .env FILE or App Service Configuration!")
+app.config['SECRET_KEY'] = os.environ.get('FLASK_SECRET_KEY')
+if not app.config['SECRET_KEY']:
+    raise RuntimeError("Set FLASK_SECRET_KEY before starting CogniAzure.")
 
 app.config['UPLOAD_FOLDER'] = os.path.join(app.root_path, os.environ.get('UPLOAD_FOLDER_NAME', 'uploads'))
 app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
@@ -161,7 +148,6 @@ else:
 speech_config = None
 if all([SPEECH_KEY, SPEECH_REGION]):
     try:
-        app_logger.info(f"Initializing Speech client with Region: '{SPEECH_REGION}' and Key ending: '...{SPEECH_KEY[-4:] if SPEECH_KEY and len(SPEECH_KEY) >=4 else 'N/A'}'")
         speech_config = speechsdk.SpeechConfig(subscription=SPEECH_KEY, region=SPEECH_REGION)
         speech_config.speech_recognition_language="en-US"
         app_logger.info("Speech config initialized successfully.")
@@ -596,25 +582,7 @@ def summarize_text_azure(text_to_summarize, kind="extractive", max_sentence_coun
             documents=[text_to_summarize],
             actions=actions_to_perform,
         )
-        result_pages = poller.result() 
-        summary_text = ""
-
-        for page in result_pages: 
-            for doc_result in page: 
-                if hasattr(doc_result, 'error') and doc_result.error: 
-                    err = doc_result.error
-                    app_logger.error(f"Summarization action error for a document: Code: {err.code}, Message: {err.message}")
-                    return {"error": f"Summarization action failed for the document: {err.message} (Code: {err.code})"}
-                
-                if kind == "extractive" and doc_result.kind == "ExtractiveSummarization":
-                    summary_text = " ".join([sentence.text for sentence in doc_result.sentences])
-                    break 
-                elif kind == "abstractive" and doc_result.kind == "AbstractiveSummarization":
-                    summary_text = " ".join([summary.text for summary in doc_result.summaries]) 
-                    break 
-            if summary_text: break 
-        
-        return {"summary": summary_text if summary_text else "No summary could be generated or action result was unexpected."}
+        return read_summary(poller.result(), kind)
 
     except ClientAuthenticationError as cae:
         app_logger.error(f"Azure Language (summarization) authentication error: {cae}\n{traceback.format_exc()}")
@@ -642,7 +610,6 @@ def transcribe_audio_azure(audio_bytesio_object, input_filename="temp_audio.wav"
         app_logger.error("transcribe_audio_azure called but speech_config is not initialized.")
         return {"error": "Speech service not available or not configured."}, ""
     
-    app_logger.info(f"Speech Service Key being used (last 4 chars): ...{SPEECH_KEY[-4:] if SPEECH_KEY and len(SPEECH_KEY) >=4 else 'N/A'}")
     app_logger.info(f"Speech Service Region being used: {SPEECH_REGION}")
 
     upload_folder = app.config['UPLOAD_FOLDER']
@@ -941,6 +908,11 @@ def process_text_content():
     data = request.form
     input_type = data.get('inputType')
     action = data.get('actionType')
+    if action in ("summarize_extractive", "summarize_abstractive"):
+        try:
+            count = sentence_count(data.get("sentenceCount"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
     text_content = ""
     original_filename_or_title = input_type # Default
     db_input_type_name = input_type # For saving to DB, more specific
@@ -1033,10 +1005,10 @@ def process_text_content():
         result = analyze_text_sentiment_azure(text_content)
     elif action == 'summarize_abstractive':
         if not text_content: return jsonify({"error": "No text provided for abstractive summarization."}), 400
-        result = summarize_text_azure(text_content, kind="abstractive", max_sentence_count=int(data.get('sentenceCount', 3)))
+        result = summarize_text_azure(text_content, kind="abstractive", max_sentence_count=count)
     elif action == 'summarize_extractive':
         if not text_content: return jsonify({"error": "No text provided for extractive summarization."}), 400
-        result = summarize_text_azure(text_content, kind="extractive", max_sentence_count=int(data.get('sentenceCount', 3)))
+        result = summarize_text_azure(text_content, kind="extractive", max_sentence_count=count)
     elif action == 'transcribe_audio':
         if input_type == 'audio_file':
             if 'audioFile' not in request.files:

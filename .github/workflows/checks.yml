@@ -1,0 +1,20 @@
+name: CogniAzure checks
+on:
+  pull_request:
+  push:
+    branches: [main, cogniazure-summary-validation]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m compileall -q app.py summary_contract.py
+      - run: python -m unittest -v
+      - run: python -m pip install -r requirements.txt
+      - run: FLASK_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')" python -m flask --app app routes
